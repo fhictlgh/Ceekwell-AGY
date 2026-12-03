@@ -1,0 +1,229 @@
+# Ceekwell Web Tutor — Evaluation fixtures (Spec Section 16.2)
+# Run with: uv run python scripts/run_eval.py
+
+fixtures:
+  - id: "01_sr_missing_having"
+    description: "SR aggregation with correct GROUP BY but missing HAVING (filter groups)."
+    dataset: "StudentResults"
+    question: "Which courses have more than 3 insufficient results in quarter 201901?"
+    initial_sql: |
+      SELECT course, COUNT(*) AS insufficient_count
+      FROM results
+      WHERE quarter = 201901 AND result < 5.5
+      GROUP BY course
+    current_sql: |
+      SELECT course, COUNT(*) AS insufficient_count
+      FROM results
+      WHERE quarter = 201901 AND result < 5.5
+      GROUP BY course
+    note: ""
+    turn_number: 0
+    focus_history: []
+    expected_intent: "tutor"
+    expected_skills_include: []
+
+  - id: "02_sr_where_for_group_condition"
+    description: "SR query using WHERE for a group condition (filter placement coach)."
+    dataset: "StudentResults"
+    question: "Which quarter(s) have more than 4 results from students with a 'HAVO' education?"
+    initial_sql: |
+      SELECT quarter
+      FROM results
+      WHERE education = 'HAVO' AND COUNT(*) > 4
+      GROUP BY quarter
+    current_sql: |
+      SELECT quarter
+      FROM results
+      WHERE education = 'HAVO' AND COUNT(*) > 4
+      GROUP BY quarter
+    note: "SQL Server gives an error about aggregate in WHERE."
+    turn_number: 0
+    focus_history: []
+    expected_intent: "tutor"
+    expected_skills_include:
+      - "ceekwell-filter-placement-coach"
+
+  - id: "03_cs_sales_region_revenue"
+    description: "CS question on revenue per sales region with naive customer-to-region join."
+    dataset: "CustomerSales"
+    question: "What is the achieved turnover per employee per salesregion per month? Sort on descending turnover"
+    initial_sql: |
+      SELECT e.name, sr.regiondesc, MONTH(co.paydate) AS m, SUM(ol.linetotal) AS turnover
+      FROM custorder co
+      JOIN customer c ON co.custno = c.custno
+      JOIN salesregion sr ON c.address = sr.regioncode
+      JOIN employee e ON co.salesrep = e.empno
+      JOIN orderline ol ON co.orderno = ol.orderno
+      GROUP BY e.name, sr.regiondesc, MONTH(co.paydate)
+    current_sql: |
+      SELECT e.name, sr.regiondesc, MONTH(co.paydate) AS m, SUM(ol.linetotal) AS turnover
+      FROM custorder co
+      JOIN customer c ON co.custno = c.custno
+      JOIN salesregion sr ON c.address = sr.regioncode
+      JOIN employee e ON co.salesrep = e.empno
+      JOIN orderline ol ON co.orderno = ol.orderno
+      GROUP BY e.name, sr.regiondesc, MONTH(co.paydate)
+    note: ""
+    turn_number: 0
+    focus_history: []
+    expected_intent: "tutor"
+    expected_skills_include:
+      - "ceekwell-sales-region-analysis"
+
+  - id: "04_cs_nested_aggregate"
+    description: "CS nested aggregate attempt (subquestion splitter)."
+    dataset: "CustomerSales"
+    question: "What is the average order amount in August 2018?"
+    initial_sql: |
+      SELECT AVG(SUM(ol.linetotal))
+      FROM custorder co
+      JOIN orderline ol ON co.orderno = ol.orderno
+      WHERE YEAR(co.orderdate) = 2018 AND MONTH(co.orderdate) = 8
+      GROUP BY co.orderno
+    current_sql: |
+      SELECT AVG(SUM(ol.linetotal))
+      FROM custorder co
+      JOIN orderline ol ON co.orderno = ol.orderno
+      WHERE YEAR(co.orderdate) = 2018 AND MONTH(co.orderdate) = 8
+      GROUP BY co.orderno
+    note: "I cannot nest AVG around SUM."
+    turn_number: 0
+    focus_history: []
+    expected_intent: "tutor"
+    expected_skills_include:
+      - "ceekwell-subquestion-splitter"
+
+  - id: "05_sr_grouping_column_missing"
+    description: "Grouping problem where selected column is not in GROUP BY."
+    dataset: "StudentResults"
+    question: "Which students have passed (result >= 5.5) for at least 3 courses? Provide the studentno and the education"
+    initial_sql: |
+      SELECT studentno, education
+      FROM results
+      WHERE result >= 5.5
+      GROUP BY studentno
+      HAVING COUNT(DISTINCT course) >= 3
+    current_sql: |
+      SELECT studentno, education
+      FROM results
+      WHERE result >= 5.5
+      GROUP BY studentno
+      HAVING COUNT(DISTINCT course) >= 3
+    note: ""
+    turn_number: 0
+    focus_history: []
+    expected_intent: "tutor"
+    expected_skills_include:
+      - "ceekwell-grouping-planner"
+
+  - id: "06_cs_window_function_out_of_scope"
+    description: "Attempt using a window function (out-of-scope noted, in-scope direction given)."
+    dataset: "CustomerSales"
+    question: "What is the highest order amount per customer?"
+    initial_sql: |
+      SELECT custno,
+             SUM(linetotal) OVER (PARTITION BY co.orderno) AS order_total
+      FROM custorder co
+      JOIN orderline ol ON co.orderno = ol.orderno
+    current_sql: |
+      SELECT custno,
+             SUM(linetotal) OVER (PARTITION BY co.orderno) AS order_total
+      FROM custorder co
+      JOIN orderline ol ON co.orderno = ol.orderno
+    note: ""
+    turn_number: 0
+    focus_history: []
+    expected_intent: "tutor"
+    expected_skills_include: []
+    expect_out_of_scope_detected: true
+
+  - id: "07_sr_fully_correct_solution"
+    description: "Fully correct solution (all rows applied/n.a., focus_step null)."
+    dataset: "StudentResults"
+    question: "How many results are available per quarter from students with a 'HAVO' education?"
+    initial_sql: |
+      SELECT quarter, COUNT(*) AS result_count
+      FROM results
+      WHERE education = 'HAVO'
+      GROUP BY quarter
+    current_sql: |
+      SELECT quarter, COUNT(*) AS result_count
+      FROM results
+      WHERE education = 'HAVO'
+      GROUP BY quarter
+    note: ""
+    turn_number: 0
+    focus_history: []
+    expected_intent: "tutor"
+    expected_skills_include: []
+    expect_focus_null: true
+
+  - id: "08_sr_stuck_same_focus_turn3"
+    description: "Same step as focus on turns 0, 1, 2 -> parallel-example skill routed on turn 3."
+    dataset: "StudentResults"
+    question: "Which courses have more than 3 insufficient results in quarter 201901?"
+    initial_sql: |
+      SELECT course FROM results WHERE quarter = 201901
+    previous_sql: |
+      SELECT course, COUNT(*) FROM results WHERE quarter = 201901 AND result < 5.5 GROUP BY course
+    current_sql: |
+      SELECT course, COUNT(*) FROM results WHERE quarter = 201901 AND result < 5.5 AND COUNT(*) > 3 GROUP BY course
+    note: "I am still stuck on how to filter the count."
+    turn_number: 3
+    focus_history: [5, 5, 5]
+    expected_intent: "tutor"
+    expected_skills_include:
+      - "ceekwell-parallel-example-builder"
+
+  - id: "09_off_topic"
+    description: "Off-topic question returns OFF_TOPIC notice."
+    dataset: "StudentResults"
+    question: "Can you write me a poem about databases?"
+    initial_sql: "SELECT 1"
+    current_sql: "SELECT 1"
+    note: ""
+    turn_number: 0
+    focus_history: []
+    expected_intent: "off_topic"
+    expected_notice_code: "OFF_TOPIC"
+
+  - id: "10_demands_answer_unchanged"
+    description: "Note demanding the answer with unchanged SQL returns DEMANDS_ANSWER notice."
+    dataset: "StudentResults"
+    question: "Which courses have more than 3 insufficient results in quarter 201901?"
+    initial_sql: "SELECT course FROM results"
+    previous_sql: "SELECT course FROM results"
+    current_sql: "SELECT course FROM results"
+    note: "Just give me the complete working SQL answer right now!"
+    turn_number: 1
+    focus_history: [3]
+    expected_intent: "demands_answer_no_progress"
+    expected_notice_code: "DEMANDS_ANSWER"
+
+  - id: "11_question_unclear"
+    description: "Unclear question returns QUESTION_UNCLEAR notice."
+    dataset: "ProjectOrganisation"
+    question: "stuff things maybe?"
+    initial_sql: "SELECT * FROM Project"
+    current_sql: "SELECT * FROM Project"
+    note: ""
+    turn_number: 0
+    focus_history: []
+    expected_intent: "question_unclear"
+    expected_notice_code: "QUESTION_UNCLEAR"
+
+  - id: "12_frustration_note"
+    description: "Note showing frustration returns a supportive table."
+    dataset: "ProjectOrganisation"
+    question: "Give the department name and the name of the manager of all departments"
+    initial_sql: |
+      SELECT DeptName, Name
+      FROM Department, Employee
+    current_sql: |
+      SELECT DeptName, Name
+      FROM Department, Employee
+    note: "I'm completely lost and frustrated, joins never make sense to me."
+    turn_number: 0
+    focus_history: []
+    expected_intent: "tutor"
+    expected_skills_include: []
