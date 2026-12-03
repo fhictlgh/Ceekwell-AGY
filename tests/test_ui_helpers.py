@@ -113,3 +113,26 @@ def test_streamlit_app_failed_self_test_shows_llm_error_notice(monkeypatch):
     at.button(key="btn_submit_turn").click().run()
     assert not at.exception
     assert any(strings.NOTICES["LLM_ERROR"] in w.value for w in at.warning)
+
+
+def test_streamlit_app_submit_without_dataset_does_not_crash(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    from ceekwell import strings
+    from ceekwell.llm import SelfTestResult
+
+    monkeypatch.setattr(
+        "ceekwell.llm.PortkeyLLMFactory.run_startup_self_test",
+        lambda self: SelfTestResult(ok=True, structured_method="json_schema"),
+    )
+    import streamlit as st
+    st.cache_resource.clear()
+
+    at = AppTest.from_file(APP_PATH, default_timeout=15)
+    at.run()
+    assert not at.exception
+
+    # Clicking Get feedback before selecting a dataset must show validation error, not ValueError
+    at.button(key="btn_submit_turn").click().run()
+    assert not at.exception
+    assert any(strings.ERR_NO_DATASET in e.value for e in at.error)

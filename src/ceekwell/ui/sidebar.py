@@ -65,10 +65,13 @@ def render_sidebar(
         if not is_setup and session.dataset is not None:
             st.session_state[KEY_DATASET] = session.dataset
 
+        current_ds = st.session_state.get(KEY_DATASET)
+        dataset_index = dataset_names.index(current_ds) if current_ds in dataset_names else None
+
         selected_dataset = st.selectbox(
             label=strings.SIDEBAR_DATASET_LABEL,
             options=dataset_names,
-            index=None if KEY_DATASET not in st.session_state else dataset_names.index(st.session_state[KEY_DATASET]),
+            index=dataset_index,
             placeholder=strings.SIDEBAR_DATASET_PLACEHOLDER,
             key=KEY_DATASET,
             disabled=not is_setup,

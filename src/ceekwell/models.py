@@ -56,12 +56,12 @@ class StrategyTable(BaseModel):
 
 class TurnInput(BaseModel):
     dataset: DatasetKey
-    question: str = Field(min_length=1, max_length=300)
-    initial_sql: str = Field(min_length=1, max_length=1000)
-    current_sql: str = Field(min_length=1, max_length=1000)
+    question: str = Field(min_length=1)
+    initial_sql: str = Field(min_length=1)
+    current_sql: str = Field(min_length=1)
     previous_sql: Optional[str] = None
-    note: str = Field(default="", max_length=300)
-    turn_number: int = Field(ge=0, le=6)
+    note: str = Field(default="")
+    turn_number: int = Field(ge=0)
     previous_table: Optional[StrategyTable] = None
     focus_history: list[int] = Field(default_factory=list)
 

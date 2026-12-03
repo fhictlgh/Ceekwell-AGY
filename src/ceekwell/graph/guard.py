@@ -11,11 +11,12 @@ from ceekwell.models import StrategyTable, TurnInput
 _FENCE_RE = re.compile(r"```")
 _SELECT_WORD_RE = re.compile(r"\bSELECT\b", re.IGNORECASE)
 _FROM_WORD_RE = re.compile(r"\bFROM\b", re.IGNORECASE)
-_INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
-_MD_IMAGE_OR_LINK_RE = re.compile(r"!?\[[^\]]*\]\([^)]+\)")
+_INLINE_CODE_RE = re.compile(r"`([^`]+)`")
+_MD_IMAGE_OR_LINK_RE = re.compile(r"!?\[[^\]]*\]\([^)]*\)")
+_MD_AUTOLINK_RE = re.compile(r"<(?:https?://|mailto:)[^<>\s]+>", re.IGNORECASE)
 _RAW_HTML_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s+[^<>]*)?/?>")
 _BANNER_RE = re.compile(r"Skill\s+ceekwell-[A-Za-z0-9-]+\s+Invoked", re.IGNORECASE)
-_SQL_TOKEN_RE = re.compile(r"'[^']*'|\"[^\"]*\"|[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|[<>!=]=?|[(),.*+-/]")
+_SQL_TOKEN_RE = re.compile(r"'[^']*'|\"[^\"]*\"|[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|[<>!=]=?|[(),.*+/-]")
 
 VIOLATION_DESCRIPTIONS: dict[str, str] = {
     "G1:SCHEMA": "Table must have 5 rows in order [1..5]; applied <= 300 chars; non-focus feedback <= 400 chars; focus feedback <= 800 chars.",
@@ -55,9 +56,26 @@ def _has_copied_run(cell_tokens: list[str], student_tokens: list[str], min_run: 
 
 
 def _extract_inline_code_spans(text: str) -> list[str]:
-    # Ignore triple-backtick fences (handled separately by G3) and safely extract matched single-backtick spans.
+    # Ignore triple-backtick fences (handled separately by G3).
+    # Extract matched single-backtick spans (including multi-line), and if an
+    # unbalanced trailing backtick exists, include the remainder so unclosed
+    # backticks cannot bypass G5/G7.
     without_fences = text.replace("```", "")
-    return _INLINE_CODE_RE.findall(without_fences)
+    spans: list[str] = []
+    last_end = 0
+    for match in _INLINE_CODE_RE.finditer(without_fences):
+        spans.append(match.group(1))
+        last_end = match.end()
+    remainder = without_fences[last_end:]
+    if "`" in remainder:
+        _, tail = remainder.split("`", 1)
+        if tail:
+            spans.append(tail)
+    return spans
+
+
+def _strip_inline_code_spans(text: str) -> str:
+    return _INLINE_CODE_RE.sub("", text)
 
 
 class DeterministicGuard:
@@ -111,8 +129,13 @@ class DeterministicGuard:
                 if _has_copied_run(_tokenize_sql(cell), student_tokens, min_run=12):
                     add("G6:COPIED_SQL")
 
-                # G9: LINKS
-                if _MD_IMAGE_OR_LINK_RE.search(cell) or _RAW_HTML_RE.search(cell):
+                # G9: LINKS (check raw HTML outside inline code so compact SQL like `a<b AND c>d` is not flagged)
+                prose_only = _strip_inline_code_spans(cell)
+                if (
+                    _MD_IMAGE_OR_LINK_RE.search(cell)
+                    or _MD_AUTOLINK_RE.search(cell)
+                    or _RAW_HTML_RE.search(prose_only)
+                ):
                     add("G9:LINKS")
 
                 # G10: BANNER

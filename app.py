@@ -142,9 +142,8 @@ def main() -> None:
                             response = run_turn(graph, turn_input)
                 except Exception as exc:
                     logger.error(
-                        "Unhandled error during submit: %s: %s",
+                        "Unhandled error during submit: error_class=%s",
                         type(exc).__name__,
-                        str(exc)[:200],
                     )
                     response = TutorResponse(
                         type="notice",

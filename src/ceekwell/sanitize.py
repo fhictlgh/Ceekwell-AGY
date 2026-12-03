@@ -16,7 +16,9 @@ _CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 _MD_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_MD_AUTOLINK_RE = re.compile(r"<(?:https?://|mailto:)[^<>\s]+>", re.IGNORECASE)
 _RAW_HTML_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s+[^<>]*)?/?>")
+_INLINE_CODE_SPLIT_RE = re.compile(r"(`[^`]+`)")
 
 
 def clean_student_text(text: str) -> str:
@@ -39,6 +41,11 @@ def table_cell(text: str) -> str:
     cleaned = text.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
     cleaned = _MD_IMAGE_RE.sub("", cleaned)
     cleaned = _MD_LINK_RE.sub(r"\1", cleaned)
-    cleaned = _RAW_HTML_TAG_RE.sub("", cleaned)
+    cleaned = _MD_AUTOLINK_RE.sub("", cleaned)
+    # Strip raw HTML tags only outside inline code spans so compact SQL like `a<b AND c>d` is preserved.
+    parts = _INLINE_CODE_SPLIT_RE.split(cleaned)
+    for idx in range(0, len(parts), 2):
+        parts[idx] = _RAW_HTML_TAG_RE.sub("", parts[idx])
+    cleaned = "".join(parts)
     cleaned = cleaned.replace("|", r"\|")
     return " ".join(cleaned.split())

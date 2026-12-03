@@ -212,3 +212,12 @@ def test_build_turn_input_and_reset():
     fresh = reset_session()
     assert fresh.phase == "SETUP"
     assert fresh.revisions_used == 0
+
+
+def test_configurable_limits_supported_by_build_turn_input():
+    settings = Settings(PORTKEY_API_KEY="pk", MAX_QUESTION_CHARS=400, MAX_REVISIONS=8)
+    session = TutorSession()
+    long_q = "q" * 350
+    assert validate_submission(session, "StudentResults", long_q, "SELECT 1", "", settings) is None
+    turn = build_turn_input(session, "StudentResults", long_q, "SELECT 1", "")
+    assert len(turn.question) == 350

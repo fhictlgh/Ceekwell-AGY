@@ -39,3 +39,11 @@ def test_table_cell_sanitizes_markdown_and_html():
     assert "</b>" not in sanitized
     assert "bold" in sanitized
     assert "`COUNT(*)`" in sanitized
+
+
+def test_table_cell_strips_autolinks_and_preserves_compact_sql_in_backticks():
+    raw = "See <https://example.com> and <mailto:a@b.com> and check `a<b AND c>d`."
+    sanitized = table_cell(raw)
+    assert "https://example.com" not in sanitized
+    assert "mailto:a@b.com" not in sanitized
+    assert "`a<b AND c>d`" in sanitized

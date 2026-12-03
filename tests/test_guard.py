@@ -189,3 +189,41 @@ def test_format_guard_report_mentions_codes():
     report = format_guard_report(["G4:FULL_QUERY", "G8:QUESTIONS"])
     assert "G4:FULL_QUERY" in report
     assert "G8:QUESTIONS" in report
+
+
+def test_g5_and_g7_unclosed_and_multiline_backticks_cannot_bypass():
+    guard = _guard()
+    # Unclosed backtick with out-of-scope SQL
+    unclosed_oos = _make_valid_table(
+        row_overrides={3: {"feedback": "Avoid `ROW_NUMBER() OVER (PARTITION BY id)"}}
+    )
+    assert "G7:OUT_OF_SCOPE" in guard.check(unclosed_oos, _make_turn())
+
+    # Unclosed backtick with >80 chars
+    unclosed_long = _make_valid_table(
+        row_overrides={3: {"feedback": "Try `" + ("a" * 85)}}
+    )
+    assert "G5:FRAGMENT_LEN" in guard.check(unclosed_long, _make_turn())
+
+    # Multi-line single-backtick span with out-of-scope SQL
+    multiline_oos = _make_valid_table(
+        row_overrides={3: {"feedback": "Avoid `ROW_NUMBER()\nOVER ()` here."}}
+    )
+    assert "G7:OUT_OF_SCOPE" in guard.check(multiline_oos, _make_turn())
+
+
+def test_g9_autolinks_empty_links_and_compact_sql_comparisons():
+    guard = _guard()
+    for snippet in (
+        "Visit <https://example.com>",
+        "Email <mailto:test@example.com>",
+        "See [empty]()",
+    ):
+        bad = _make_valid_table(row_overrides={3: {"feedback": snippet}})
+        assert "G9:LINKS" in guard.check(bad, _make_turn())
+
+    # Compact SQL comparison inside backticks must NOT be falsely flagged as raw HTML
+    compact_sql = _make_valid_table(
+        row_overrides={3: {"feedback": "Check `a<b AND c>d` in your filter."}}
+    )
+    assert "G9:LINKS" not in guard.check(compact_sql, _make_turn())
