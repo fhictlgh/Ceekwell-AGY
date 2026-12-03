@@ -221,3 +221,38 @@ def test_configurable_limits_supported_by_build_turn_input():
     assert validate_submission(session, "StudentResults", long_q, "SELECT 1", "", settings) is None
     turn = build_turn_input(session, "StudentResults", long_q, "SELECT 1", "")
     assert len(turn.question) == 350
+
+
+def test_session_tracks_impacted_steps_on_turn0_and_revision():
+    session = TutorSession()
+    turn0_resp = TutorResponse(
+        type="table",
+        table=_table(focus=3),
+        impacted_steps=[1, 2, 3, 4, 5],
+        debug=DebugInfo(),
+    )
+    apply_response(
+        session,
+        turn0_resp,
+        dataset="StudentResults",
+        question="Count rows",
+        current_sql="SELECT COUNT(*) FROM results",
+        max_revisions=6,
+    )
+    assert session.impacted_steps == [1, 2, 3, 4, 5]
+
+    rev_resp = TutorResponse(
+        type="table",
+        table=_table(focus=None),
+        impacted_steps=[3],
+        debug=DebugInfo(),
+    )
+    apply_response(
+        session,
+        rev_resp,
+        dataset="StudentResults",
+        question="Count rows",
+        current_sql="SELECT COUNT(*) FROM results WHERE result >= 5.5",
+        max_revisions=6,
+    )
+    assert session.impacted_steps == [3]

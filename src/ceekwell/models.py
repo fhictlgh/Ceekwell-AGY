@@ -54,6 +54,24 @@ class StrategyTable(BaseModel):
         return self
 
 
+class RevisionDelta(BaseModel):
+    """Structured generator output for revision turns (turn_number >= 1)."""
+
+    updated_rows: list[TableRow]
+    focus_step: Optional[Literal[1, 2, 3, 4, 5]] = None
+
+    @model_validator(mode="after")
+    def valid_delta_rows(self) -> "RevisionDelta":
+        steps = [r.step for r in self.updated_rows]
+        if not (1 <= len(steps) <= 5):
+            raise ValueError("RevisionDelta must contain between 1 and 5 updated_rows.")
+        if len(steps) != len(set(steps)) or steps != sorted(steps):
+            raise ValueError("RevisionDelta updated_rows must have unique ascending step numbers.")
+        if self.focus_step is not None and self.focus_step not in steps:
+            raise ValueError("RevisionDelta updated_rows must include focus_step when focus_step is set.")
+        return self
+
+
 class TurnInput(BaseModel):
     dataset: DatasetKey
     question: str = Field(min_length=1)
@@ -91,5 +109,6 @@ class DebugInfo(BaseModel):
 class TutorResponse(BaseModel):
     type: Literal["table", "notice"]
     table: Optional[StrategyTable] = None
+    impacted_steps: list[Literal[1, 2, 3, 4, 5]] = Field(default_factory=list)
     notice: Optional[Notice] = None
     debug: DebugInfo = Field(default_factory=DebugInfo)

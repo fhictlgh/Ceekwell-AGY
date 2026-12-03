@@ -24,13 +24,45 @@ def is_debug_enabled(
     return True
 
 
-def render_table_markdown(table: StrategyTable) -> str:
-    """Format StrategyTable as a sanitized Markdown table (no raw HTML)."""
+def render_status_strip(
+    table: StrategyTable,
+    previous_table: StrategyTable | None = None,
+) -> str:
+    """Render a compact 1-line 5-step progress strip with status transitions and focus marker."""
+    prev_by_step = {r.step: r.status for r in previous_table.rows} if previous_table else {}
+    parts: list[str] = []
+    for row in table.rows:
+        short_name = strings.STEP_SHORT_NAMES[row.step]
+        curr_icon = strings.STATUS_ICONS[row.status]
+        prev_status = prev_by_step.get(row.step)
+        if prev_status is not None and prev_status != row.status:
+            prev_icon = strings.STATUS_ICONS[prev_status]
+            status_str = f"{prev_icon} → {curr_icon}"
+        else:
+            status_str = curr_icon
+
+        focus_suffix = f" {strings.FOCUS_SHORT_LABEL}" if table.focus_step == row.step else ""
+        label = f"{row.step}. {short_name} {status_str}{focus_suffix}"
+        if table.focus_step == row.step:
+            label = f"**{label}**"
+        parts.append(label)
+    return " · ".join(parts)
+
+
+def render_table_markdown(
+    table: StrategyTable,
+    *,
+    steps: list[int] | None = None,
+) -> str:
+    """Format StrategyTable (or a filtered subset of steps) as a sanitized Markdown table."""
+    allowed = set(steps) if steps is not None else {1, 2, 3, 4, 5}
     lines = [
         f"| {strings.TABLE_HEADER_STEP} | {strings.TABLE_HEADER_APPLIED} | {strings.TABLE_HEADER_FEEDBACK} |",
         "|---|---|---|",
     ]
     for row in table.rows:
+        if row.step not in allowed:
+            continue
         step_name = strings.STEP_NAMES[row.step]
         status_label = strings.STATUS_LABELS[row.status]
         step_cell = f"**{row.step}. {step_name}** — {status_label}"
@@ -64,7 +96,15 @@ def render_feedback(
     if session.table is not None:
         if session.notice is not None and session.phase == "TUTORING":
             st.caption(strings.FEEDBACK_PREVIOUS_VERSION_CAPTION)
-        st.markdown(render_table_markdown(session.table))
+
+        if session.revisions_used >= 1 and session.impacted_steps:
+            st.markdown(render_status_strip(session.table, session.previous_table))
+            st.markdown(render_table_markdown(session.table, steps=session.impacted_steps))
+            if len(session.impacted_steps) < 5:
+                with st.expander(strings.SHOW_ALL_STEPS_EXPANDER, expanded=False):
+                    st.markdown(render_table_markdown(session.table))
+        else:
+            st.markdown(render_table_markdown(session.table))
     elif session.notice is None:
         st.info(strings.FEEDBACK_EMPTY_STATE)
 

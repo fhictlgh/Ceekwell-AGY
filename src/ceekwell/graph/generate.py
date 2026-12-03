@@ -10,8 +10,20 @@ from ceekwell.content_loader import AppContent
 from ceekwell.graph.guard import format_guard_report
 from ceekwell.graph.state import TutorGraphState
 from ceekwell.llm import BudgetExhaustedError, LLMCallError, LLMClient
-from ceekwell.models import RouteDecision, SkillName, StrategyTable, TurnInput
+from ceekwell.models import RevisionDelta, RouteDecision, SkillName, StrategyTable, TurnInput
 from ceekwell.sanitize import clean_student_text
+
+
+def merge_revision_delta(
+    previous_table: StrategyTable,
+    delta: RevisionDelta,
+) -> StrategyTable:
+    """Merge RevisionDelta updated_rows onto previous_table to produce a canonical 5-row StrategyTable."""
+    rows_by_step = {r.step: r for r in previous_table.rows}
+    for updated in delta.updated_rows:
+        rows_by_step[updated.step] = updated
+    merged_rows = [rows_by_step[s] for s in (1, 2, 3, 4, 5)]
+    return StrategyTable(rows=merged_rows, focus_step=delta.focus_step)
 
 
 def build_generator_messages(
@@ -92,12 +104,25 @@ def make_generate_node(
         calls_before = state.get("llm_calls", 0)
         retries_before = state.get("retries", 0)
 
+        use_delta = turn_input.turn_number >= 1 and turn_input.previous_table is not None
+
         try:
-            table = llm_client.invoke_structured(
-                StrategyTable,
-                messages,
-                budget=budget,
-            )
+            if use_delta:
+                assert turn_input.previous_table is not None
+                delta = llm_client.invoke_structured(
+                    RevisionDelta,
+                    messages,
+                    budget=budget,
+                )
+                table = merge_revision_delta(turn_input.previous_table, delta)
+                impacted_steps = [r.step for r in delta.updated_rows]
+            else:
+                table = llm_client.invoke_structured(
+                    StrategyTable,
+                    messages,
+                    budget=budget,
+                )
+                impacted_steps = [1, 2, 3, 4, 5]
         except BudgetExhaustedError as exc:
             return {
                 "error_notice": "BUDGET_EXHAUSTED",
@@ -115,6 +140,7 @@ def make_generate_node(
 
         return {
             "table": table,
+            "impacted_steps": impacted_steps,
             "llm_calls": calls_before + 1,
             "retries": retries_before + (1 if is_retry else 0),
         }

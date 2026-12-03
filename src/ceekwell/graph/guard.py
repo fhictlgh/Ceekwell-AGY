@@ -30,11 +30,18 @@ VIOLATION_DESCRIPTIONS: dict[str, str] = {
     "G9:LINKS": "No Markdown links, images, or raw HTML tags are allowed in any cell.",
     "G10:BANNER": "Do not include 'Skill ceekwell-... Invoked' banners in any cell.",
     "G11:FOCUS": "focus_step must be null or point to a row whose status is not 'applied'.",
+    "G12:DELTA": "On revision turns, updated_rows must be non-empty (1-5 unique ascending steps) and include focus_step when focus_step is not null.",
 }
 
 
 class GuardCheck(Protocol):
-    def check(self, table: StrategyTable, turn_input: TurnInput) -> list[str]:
+    def check(
+        self,
+        table: StrategyTable,
+        turn_input: TurnInput,
+        *,
+        impacted_steps: list[int] | None = None,
+    ) -> list[str]:
         ...
 
 
@@ -84,7 +91,13 @@ class DeterministicGuard:
     def __init__(self, rules: GuardRules) -> None:
         self._rules = rules
 
-    def check(self, table: StrategyTable, turn_input: TurnInput) -> list[str]:
+    def check(
+        self,
+        table: StrategyTable,
+        turn_input: TurnInput,
+        *,
+        impacted_steps: list[int] | None = None,
+    ) -> list[str]:
         violations: list[str] = []
 
         def add(code: str) -> None:
@@ -142,8 +155,13 @@ class DeterministicGuard:
                 if _BANNER_RE.search(cell):
                     add("G10:BANNER")
 
-        # G8: QUESTIONS
-        total_questions = sum(row.feedback.count("?") for row in table.rows)
+        # G8: QUESTIONS (on revisions, count '?' across the newly emitted impacted_steps only)
+        if turn_input.turn_number >= 1 and impacted_steps is not None:
+            impacted_set = set(impacted_steps)
+            q_rows = [r for r in table.rows if r.step in impacted_set]
+        else:
+            q_rows = table.rows
+        total_questions = sum(row.feedback.count("?") for row in q_rows)
         if total_questions > 2:
             add("G8:QUESTIONS")
 
@@ -153,6 +171,18 @@ class DeterministicGuard:
             focus_row = row_by_step.get(table.focus_step)
             if focus_row is None or focus_row.status == "applied":
                 add("G11:FOCUS")
+
+        # G12: DELTA (revision turns must emit 1..5 unique ascending impacted steps including focus_step)
+        if turn_input.turn_number >= 1 and impacted_steps is not None:
+            valid_steps = (
+                1 <= len(impacted_steps) <= 5
+                and len(impacted_steps) == len(set(impacted_steps))
+                and impacted_steps == sorted(impacted_steps)
+                and all(s in (1, 2, 3, 4, 5) for s in impacted_steps)
+            )
+            focus_included = table.focus_step is None or table.focus_step in impacted_steps
+            if not valid_steps or not focus_included:
+                add("G12:DELTA")
 
         return violations
 

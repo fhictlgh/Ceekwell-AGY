@@ -163,7 +163,7 @@ def render_inputs(
     btn_label = strings.BTN_GET_FEEDBACK if is_setup else strings.BTN_SUBMIT_NEXT
     submitted = st.button(
         btn_label,
-        type="primary",
+        type="secondary",
         key="btn_submit_turn",
         disabled=is_capped or session.busy,
         use_container_width=True,

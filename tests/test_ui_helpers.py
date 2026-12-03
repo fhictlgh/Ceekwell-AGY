@@ -136,3 +136,32 @@ def test_streamlit_app_submit_without_dataset_does_not_crash(monkeypatch):
     at.button(key="btn_submit_turn").click().run()
     assert not at.exception
     assert any(strings.ERR_NO_DATASET in e.value for e in at.error)
+
+
+def test_render_status_strip_and_filtered_delta_table():
+    from ceekwell.ui.feedback import render_status_strip
+
+    prev = _sample_table(focus_step=3)
+    curr = StrategyTable(
+        focus_step=4,
+        rows=[
+            prev.rows[0],
+            prev.rows[1],
+            TableRow(step=3, status="applied", applied="Added WHERE.", feedback="Good row filter."),
+            TableRow(step=4, status="partly", applied="Groups by studentno.", feedback="Check grouping columns?"),
+            prev.rows[4],
+        ],
+    )
+
+    strip = render_status_strip(curr, prev)
+    assert "3." in strip
+    assert "🟡 → ✅" in strip
+    assert "👉" in strip
+
+    delta_md = render_table_markdown(curr, steps=[3, 4])
+    lines = [ln for ln in delta_md.splitlines() if ln.strip()]
+    # Header + separator + 2 impacted rows only
+    assert len(lines) == 4
+    assert "3. Filter early" in delta_md
+    assert "4. Plan the grouping" in delta_md
+    assert "1. Define the result" not in delta_md

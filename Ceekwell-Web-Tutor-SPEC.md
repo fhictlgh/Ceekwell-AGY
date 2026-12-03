@@ -1,4 +1,4 @@
-# Ceekwell Web Tutor — Specification v0.1
+# Ceekwell Web Tutor — Specification v0.2
 
 Audience: a coding agent that will build the app. Read the whole document before writing code. Where this spec says "default", the value is configurable but must ship with that default. Where it says "must", it is a requirement with an acceptance test in section 17.
 
@@ -14,13 +14,13 @@ The web app replaces the generic chat interface of the Copilot agent with a purp
 
 1. The question, the initial SQL and each next SQL version have **separate input boxes**.
 2. The SQL box has **basic editing support** so the student can adapt their next version based on the feedback.
-3. The AI response is **restricted to the strategy feedback table**, and the table is **overwritten** when the student submits the next version.
+3. The AI response is **restricted to the strategy feedback table**, and the display is **overwritten** when the student submits the next version — showing the full 5-row table on the initial attempt and a lean delta view (5-step status strip + only the impacted rows) on subsequent revisions.
 
 ## 2. Decision log (from the design interview)
 
 | # | Decision |
 |---|---|
-| D1 | Response content is strictly the 5-row strategy table. Guiding questions, hint-ladder escalation and examples all live inside the Feedback cells. No takeaway paragraph, no separate chat text. |
+| D1 | Response content is strictly the strategy table. Turn 0 shows the full 5-row table; revision turns (1–6) show a compact 1-line 5-step status strip plus a lean table of only the impacted rows (changed steps + `focus_step`), with the full merged 5-row table available in a collapsed expander. Guiding questions, hint-ladder escalation and examples all live inside the Feedback cells. No takeaway paragraph, no separate chat text. |
 | D2 | Layout: question box (locked after first submit), locked initial-SQL box, separate editable "next version" box that starts as a copy of the initial SQL. No version history UI. |
 | D3 | Editing capability is the basic one provided by a plain Streamlit `st.text_area` (decision Q17=a). No syntax highlighting, no line numbers, no autocomplete. See section 8.3 for the helper buttons that are included. |
 | D4 | The app never executes SQL. The student can optionally describe their actual and expected result in the note field. |
@@ -33,7 +33,7 @@ The web app replaces the generic chat interface of the Copilot agent with a purp
 | D11 | Tutoring pipeline is a LangGraph graph: route, generate, guard, with one retry. The 7 skills are selected per turn by the router. |
 | D12 | Two response types: `table` and `notice`. Notices are used only when no table can be produced. Notice texts are static strings in code, not model output. |
 | D13 | An optional "note to the tutor" field (max 300 characters) is sent with each turn. |
-| D14 | The displayed table is overwritten after each successful turn. The previous table is kept server-side as model context only, never displayed. |
+| D14 | The displayed feedback is overwritten after each successful turn. On revision turns (1–6), the model emits only a `RevisionDelta` (impacted rows), which the app merges onto the previous `StrategyTable` to maintain the canonical 5-row state. The previous table is kept server-side as model context only (and for status transition arrows like `🟡 → ✅` in the status strip), never displayed as a second table. |
 | D15 | Skill-invoked banners are hidden for students. They are visible in debug mode (`?debug=1`) and always present in response metadata. |
 | D16 | The guard is deterministic only (rules, no LLM judge) in v1. |
 | D17 | Input limits: question 300 characters, SQL 1000, note 300. |
@@ -186,6 +186,20 @@ class StrategyTable(BaseModel):
         assert [r.step for r in self.rows] == [1, 2, 3, 4, 5]
         return self
 
+class RevisionDelta(BaseModel):
+    """Structured generator output for revision turns (turn_number >= 1)."""
+    updated_rows: list[TableRow]                   # 1 to 5 impacted rows (changed steps + focus_step)
+    focus_step: Optional[Literal[1, 2, 3, 4, 5]]   # first step needing attention; null if all applied/n.a.
+
+    @model_validator(mode="after")
+    def valid_delta_rows(self):
+        steps = [r.step for r in self.updated_rows]
+        assert 1 <= len(steps) <= 5
+        assert len(steps) == len(set(steps)) and steps == sorted(steps)
+        if self.focus_step is not None:
+            assert self.focus_step in steps
+        return self
+
 class Notice(BaseModel):
     code: Literal["OFF_TOPIC", "QUESTION_UNCLEAR", "NOT_SQL_ATTEMPT", "DEMANDS_ANSWER",
                   "GUARD_FAILED", "LLM_ERROR", "BUDGET_EXHAUSTED", "TURN_LIMIT"]
@@ -202,7 +216,8 @@ class DebugInfo(BaseModel):
 
 class TutorResponse(BaseModel):
     type: Literal["table", "notice"]
-    table: Optional[StrategyTable] = None
+    table: Optional[StrategyTable] = None           # always the full canonical 5-row table (merged on revisions)
+    impacted_steps: list[Literal[1, 2, 3, 4, 5]] = []  # [1..5] on turn 0; delta steps on turns 1..6
     notice: Optional[Notice] = None
     debug: DebugInfo
 ```
@@ -239,6 +254,11 @@ The step names are constants in `strings.py`, **not** model output:
 - Notice banner (if any), then the strategy table (if any).
 - Empty state before the first submit: a short instruction line.
 
+**Typography and button styling**
+- Use Consolas for all SQL text areas, at a font size 2 pt smaller than the regular non-SQL text areas.
+- Use the regular app typeface (the same typeface used by the left-panel text and strategy table) for non-SQL text areas, including **Your question** and the tutor-question/note text area.
+- Give **Submit next version** a green background. Give the other buttons on the page a subtly elevated background treatment; keep their labels readable and distinguish the primary action.
+
 ### 8.2 Phases and state transitions
 
 ```
@@ -257,7 +277,8 @@ All SQL boxes are created through one function `sql_editor(key, label, value, di
 
 Included capabilities:
 - Browser-native undo and redo (Ctrl+Z, Ctrl+Y) from the plain textarea.
-- Monospace font and a taller default height (about 10 lines) via a small CSS block injected with `st.markdown(..., unsafe_allow_html=True)`. This CSS block is static and contains no user content.
+- SQL text areas use Consolas at a font size 2 pt smaller than the regular non-SQL text areas, with a taller default height (about 10 lines). Apply this via a small static CSS block scoped to the SQL widget keys.
+- Non-SQL text areas, including **Your question** and the tutor-question/note text area, use the regular app typeface shared by the left-panel text and strategy table.
 - Character limit enforced by `max_chars`, plus the visible Streamlit counter.
 - Three helper buttons under the next-version box:
   - **UPPERCASE keywords**: applies `sqlparse.format(sql, keyword_case="upper")` and replaces the box content. It must not change whitespace, identifiers, string literals or comments. Test this.
@@ -280,8 +301,9 @@ class TutorSession:
     last_submitted_sql: str = ""
     previous_sql: str | None = None
     revisions_used: int = 0
-    table: StrategyTable | None = None            # displayed
-    previous_table: StrategyTable | None = None   # model context only, never rendered
+    table: StrategyTable | None = None            # canonical merged 5-row table
+    previous_table: StrategyTable | None = None   # model context + status transitions only, never rendered directly
+    impacted_steps: list[int] = field(default_factory=list)  # [1..5] on turn 0; delta steps on revisions
     notice: Notice | None = None
     focus_history: list[int] = field(default_factory=list)
     busy: bool = False
@@ -293,19 +315,24 @@ Rules:
   - Dataset not chosen; question empty; SQL empty (whitespace only).
   - Over a length limit (should be unreachable because of `max_chars`; validate again server-side).
   - In TUTORING: SQL identical to `last_submitted_sql` (normalised whitespace and case) **and** the note empty. Message: "Change your SQL or add a note before submitting again."
-- After a successful table: `previous_table = old table`, `table = new table`, append `focus_step` (or 0 if null) to `focus_history`, `previous_sql = last_submitted_sql`, `last_submitted_sql = current_sql`.
+- After a successful table: `previous_table = old table`, `table = new table`, `impacted_steps = response.impacted_steps`, append `focus_step` (or 0 if null) to `focus_history`, `previous_sql = last_submitted_sql`, `last_submitted_sql = current_sql`.
 - Double-submit protection: set `busy = True` before the call and disable the button.
 - Session state is per browser session. No data is written to disk or shared between sessions.
 
 ### 8.5 Feedback rendering (`ui/feedback.py`)
 
-Render the table with `st.markdown` as a Markdown table with columns:
+Render the strategy table with `st.markdown` as a Markdown table with columns:
 
 | Step | How you applied it (derived from your solution) | Feedback |
 |---|---|---|
 
-- **Step cell**: `"{n}. {step name}"` on the first line, then a text status label: `✅ Applied`, `🟡 Partly`, `❌ Not applied`, `⚪ Not applicable`. If `n == focus_step`, add `👉 Focus here`. Status must be conveyed by the text label, not colour alone.
-- **Cell sanitising** (`sanitize.table_cell`): replace newlines with a space, escape `|` as `\|`, remove Markdown links and images (`[text](url)` becomes `text`; `![..](..)` is removed), strip raw HTML tags. Do not use `unsafe_allow_html` for table content. Inline code in backticks is kept.
+- **Turn 0 (initial attempt, `revisions_used == 0`)**: render the full 5-row Markdown table.
+- **Revision turns (`revisions_used >= 1`)**:
+  1. Render a compact 1-line **5-step status strip** above the table showing all 5 steps with their current status icon/label, a transition indicator (`old → new`, e.g. `🟡 → ✅`) when a step's status changed compared to `previous_table`, and `👉` on `focus_step`.
+  2. Render the Markdown table containing **only the rows in `impacted_steps`** (typically 1–2 rows: steps that changed plus `focus_step`).
+  3. Below the delta table, render a collapsed expander **Show all 5 steps** (`expanded=False`) containing the full merged 5-row Markdown table so students can still view unchanged steps on demand.
+- **Step cell**: `"{n}. {step name}"`, then a text status label: `✅ Applied`, `🟡 Partly`, `❌ Not applied`, `⚪ Not applicable`. If `n == focus_step`, add `👉 Focus here`. Status must be conveyed by the text label, not colour alone.
+- **Cell sanitising** (`sanitize.table_cell`): replace newlines with a space, escape `|` as `\|`, remove Markdown links, autolinks and images (`[text](url)` becomes `text`; `![..](..)` and `<https://...>` are removed), strip raw HTML tags outside inline code spans. Do not use `unsafe_allow_html` for table content. Inline code in backticks is kept.
 - A notice renders with `st.info` (`TURN_LIMIT`, `OFF_TOPIC`, `QUESTION_UNCLEAR`, `NOT_SQL_ATTEMPT`, `DEMANDS_ANSWER`) or `st.warning` (`GUARD_FAILED`, `LLM_ERROR`, `BUDGET_EXHAUSTED`).
 - A spinner "Ceekwell is reading your query…" while the graph runs.
 
@@ -323,7 +350,8 @@ Enabled with the URL query parameter `?debug=1`. If the environment variable `DE
 You are running inside a web application, not a chat.
 - Your only output is the structured object requested by the application. Do not write anything outside it.
 - The application, not you, already enforces: the attempt-first rule, input length limits, the turn cap, off-topic and unclear-question handling, and the skill banners. Do not mention these.
-- Produce exactly five rows, one per strategy step, in order. Use "not_applicable" with a brief reason in `feedback` where a step does not apply to this problem. If a step cannot be derived from the student's SQL, set status "not_applied", say so in `applied`, and ask the student in `feedback` to state it.
+- On turn 0 (initial attempt), produce a full `StrategyTable` with all five rows, one per strategy step, in order. On revision turns (`turn_number >= 1`), inspect all five steps against `<current_sql>` and `<previous_table>` (to catch both improvements and regressions), but produce a `RevisionDelta` containing `updated_rows` ONLY for steps that changed (improved, regressed, or whose SQL application changed) plus the current `focus_step` (typically 1–2 rows; do not re-emit unchanged rows). If all steps are now applied or not applicable (`focus_step` is null), emit only the newly completed step(s) with a brief closing reflection question.
+- Use "not_applicable" with a brief reason in `feedback` where a step does not apply to this problem. If a step cannot be derived from the student's SQL, set status "not_applied", say so in `applied`, and ask the student in `feedback` to state it.
 - `focus_step` is the first step that needs attention, or null if every step is applied or not applicable. Put your single focused guiding question in the `feedback` cell of the focus step. Across the whole table ask at most two questions.
 - All hints, concept pointers, worked parallel examples and encouragement go inside `feedback` cells. Escalate hints over turns as the instruction describes: nudge, then concept pointer, then a short worked example on a different made-up scenario. Use `turn_number`, `previous_table` and `focus_history` to decide the level. If the same step has been the focus for several turns, escalate.
 - SQL appears only as short inline fragments in single backticks (at most 80 characters each) and never as a complete statement. Never write a statement containing both SELECT and FROM. Never rewrite or correct the student's query. Never copy a long stretch of the student's SQL.
@@ -356,7 +384,7 @@ Same model. Input: dataset key, question, `current_sql`, `previous_sql`, note, `
 Code, not the model, validates that the chosen skills are allowed (for example drops `ceekwell-sales-region-analysis` when the dataset is not CustomerSales) and caps the list at two extra skills.
 
 ### 9.3 Generator prompt
-System message: section 9.1. Human message built from a template with these delimited blocks:
+System message: section 9.1. Structured output schema: `StrategyTable` when `turn_number == 0`, and `RevisionDelta` when `turn_number >= 1` (merged in code onto `previous_table` to produce the canonical 5-row `StrategyTable`). Human message built from a template with these delimited blocks:
 
 ```
 <dataset_schema>…DDL of the chosen dataset…</dataset_schema>
@@ -407,7 +435,7 @@ Intent to notice mapping (static strings in `strings.py`; the model never writes
 | (cap reached) | TURN_LIMIT | "You've used all 6 revisions for this question. Take your best version to your lecturer or start a new question." |
 
 ### 10.2 Deterministic guard (`graph/guard.py`, rules in `content/guard_rules.yaml`)
-Run on the generated `StrategyTable`. Each rule returns zero or more violation codes. All rules are pure functions with unit tests.
+On turn 0, run on the generated `StrategyTable`. On revision turns (`turn_number >= 1`), first merge `RevisionDelta` onto `previous_table` to form the canonical 5-row `StrategyTable`, then run all rules on the merged table (validating G8 `?` count on the newly emitted rows so unchanged rows from earlier turns do not block new guiding questions). Each rule returns zero or more violation codes. All rules are pure functions with unit tests.
 
 | Code | Rule |
 |---|---|
@@ -422,6 +450,7 @@ Run on the generated `StrategyTable`. Each rule returns zero or more violation c
 | G9 `LINKS` | No Markdown links, images or raw HTML in any cell. |
 | G10 `BANNER` | No cell contains the text "Skill ceekwell-" followed by "Invoked". |
 | G11 `FOCUS` | `focus_step` is null or points to a row whose status is not `applied`. |
+| G12 `DELTA` | On revision turns (`turn_number >= 1`), `RevisionDelta.updated_rows` is non-empty (1–5 unique ascending steps) and includes `focus_step` whenever `focus_step` is not null. |
 
 Initial `out_of_scope_patterns` (regex, case-insensitive, word-bounded; stored in the YAML so a lecturer can edit it):
 
@@ -518,9 +547,9 @@ Use dependency injection (`LLMFactory`) so tests supply a fake chat model that r
 - **sanitize**: our tags neutralised in student text; `result < 5.5` untouched; table cell sanitising (pipes, newlines, links, images, HTML).
 - **sql_editor helpers**: UPPERCASE keywords changes only keyword case (whitespace, identifiers, string literals and comments untouched); reset and revert restore the right text.
 - **session**: phase transitions; only tables count as revisions; notices keep the previous table; cap at 6 moves to CAPPED; identical resubmission without a note is blocked; empty or over-limit input blocked.
-- **guard**: one test per rule G1 to G11, positive and negative. Include: prose mention of "window functions" passes, backticked `ROW_NUMBER()` fails, `SELECT ... FROM` fails even in prose, 12-token copy of the student's SQL fails.
+- **guard**: one test per rule G1 to G12, positive and negative. Include: prose mention of "window functions" passes, backticked `ROW_NUMBER()` fails, `SELECT ... FROM` fails even in prose, 12-token copy of the student's SQL fails, and `RevisionDelta` merge + `focus_step` inclusion check.
 - **router post-processing**: sales-region skill dropped for non-CustomerSales datasets; at most two extra skills; scope-guard always added for `tutor`.
-- **graph**: with the fake model, off-topic returns a notice after one call; a guard failure triggers exactly one retry; two failures give `GUARD_FAILED` and no counted turn; budget exhaustion returns `BUDGET_EXHAUSTED` without calling the model.
+- **graph**: with the fake model, turn 0 uses `StrategyTable` and revision turns (`turn_number >= 1`) use `RevisionDelta` merged onto `previous_table`; off-topic returns a notice after one call; a guard failure triggers exactly one retry; two failures give `GUARD_FAILED` and no counted turn; budget exhaustion returns `BUDGET_EXHAUSTED` without calling the model.
 - **budget**: thread-safe increments and UTC-day reset.
 - **llm factory**: no `temperature` kwarg is passed; headers built from env.
 
@@ -550,8 +579,8 @@ Assertions on every table result: exactly 5 rows in order; guard passes on the f
 3. The question box and the initial-SQL box are separate and lock after the first successful submit. A separate next-version box then appears, prefilled with the initial SQL.
 4. Empty question, empty SQL, over-limit input, and unchanged SQL without a note are blocked client-side with no model call.
 5. The three helper buttons work as described in 8.3 and undo/redo works in the textarea.
-6. A valid submit shows a five-row table with the fixed step names, status text labels, and the focus row marked. No other model-written text is shown to the student.
-7. Submitting the next version replaces the table. The previous table never appears on screen (except the debug panel in debug mode).
+6. A valid initial submit (turn 0) shows a five-row table with the fixed step names, status text labels, and the focus row marked. No other model-written text is shown to the student.
+7. Submitting the next version (revisions 1–6) replaces the feedback with a 1-line 5-step status strip (with status transitions), a lean table containing only the impacted steps, and a collapsed expander ("Show all 5 steps") showing the full merged table. The previous table never appears on screen as a separate table (except in the debug panel in debug mode).
 8. Off-topic, unclear, non-SQL and demand-the-answer inputs produce the static notices of section 10.1 without a generate call, and do not count as revisions.
 9. After 6 revisions, inputs are disabled and the `TURN_LIMIT` notice is shown. **New question** resets everything.
 10. No model output containing a fenced block, a `SELECT … FROM` statement, an out-of-scope code fragment, a copied 12-token run of the student's SQL, links or HTML reaches the screen. A second failure shows `GUARD_FAILED`.
@@ -561,6 +590,7 @@ Assertions on every table result: exactly 5 rows in order; guard passes on the f
 14. No question, SQL or note text appears in server logs.
 15. `pytest` passes. `scripts/run_eval.py` runs and produces a report.
 16. `docker compose up` serves the app on port 8501.
+17. SQL text areas render in Consolas 2 pt smaller than regular non-SQL text areas; non-SQL question/note text areas use the regular app typeface. **Submit next version** has a green background, and other buttons have a subtly elevated background treatment.
 
 ## 18. Suggested build order
 1. Project skeleton, config, strings, `content/` copy, `content_loader` with tests.

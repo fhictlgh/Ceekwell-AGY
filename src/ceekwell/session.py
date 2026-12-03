@@ -24,6 +24,7 @@ class TutorSession:
     revisions_used: int = 0
     table: StrategyTable | None = None
     previous_table: StrategyTable | None = None
+    impacted_steps: list[int] = field(default_factory=list)
     notice: Notice | None = None
     last_debug: DebugInfo | None = None
     focus_history: list[int] = field(default_factory=list)
@@ -129,6 +130,7 @@ def apply_response(
         session.previous_sql = None
         session.previous_table = None
         session.table = response.table
+        session.impacted_steps = list(response.impacted_steps) if response.impacted_steps else [1, 2, 3, 4, 5]
         session.focus_history = [focus_val]
         session.revisions_used = 0
         session.phase = "TUTORING"
@@ -137,6 +139,7 @@ def apply_response(
     # TUTORING -> TUTORING (or CAPPED)
     session.previous_table = session.table
     session.table = response.table
+    session.impacted_steps = list(response.impacted_steps) if response.impacted_steps else [1, 2, 3, 4, 5]
     session.previous_sql = session.last_submitted_sql
     session.last_submitted_sql = current_sql
     session.focus_history.append(focus_val)

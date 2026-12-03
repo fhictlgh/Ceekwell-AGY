@@ -19,7 +19,24 @@ STATUS_LABELS: dict[str, str] = {
     "not_applicable": "⚪ Not applicable",
 }
 
+STATUS_ICONS: dict[str, str] = {
+    "applied": "✅",
+    "partly": "🟡",
+    "not_applied": "❌",
+    "not_applicable": "⚪",
+}
+
+STEP_SHORT_NAMES: dict[int, str] = {
+    1: "Define",
+    2: "Tables",
+    3: "Filter early",
+    4: "Grouping",
+    5: "Filter groups",
+}
+
 FOCUS_LABEL = "👉 Focus here"
+FOCUS_SHORT_LABEL = "👉"
+SHOW_ALL_STEPS_EXPANDER = "Show all 5 steps"
 
 STRATEGY_SUMMARY = """\
 1. **Define the result** — Which columns, granularity, and roughly how many rows should the output have?

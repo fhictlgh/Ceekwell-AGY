@@ -198,3 +198,50 @@ def test_operational_logs_never_contain_student_text(caplog):
     assert sentinel_q not in combined_logs
     assert sentinel_sql not in combined_logs
     assert sentinel_note not in combined_logs
+
+
+def test_revision_turn_uses_revision_delta_and_merges_onto_previous_table():
+    from ceekwell.models import RevisionDelta
+
+    content = load_content(Path("content"))
+    budget = DailyBudget(cap=100)
+    prev_table = _valid_table()
+    delta = RevisionDelta(
+        focus_step=4,
+        updated_rows=[
+            TableRow(step=3, status="applied", applied="Added `WHERE result >= 5.5`.", feedback="Row filter is now in place."),
+            TableRow(step=4, status="partly", applied="Groups by `studentno`.", feedback="Does the grouping cover all non-aggregated columns?"),
+        ],
+    )
+    fake = FakeLLMClient(
+        [
+            RouteDecision(intent="tutor", skills=[], rationale="revision"),
+            delta,
+        ]
+    )
+    graph = build_tutor_graph(fake, content, budget, DeterministicGuard(content.guard_rules))
+
+    rev_turn = TurnInput(
+        dataset="StudentResults",
+        question="Count passing grades per student",
+        initial_sql="SELECT studentno, COUNT(*) FROM results GROUP BY studentno",
+        previous_sql="SELECT studentno, COUNT(*) FROM results GROUP BY studentno",
+        current_sql="SELECT studentno, COUNT(*) FROM results WHERE result >= 5.5 GROUP BY studentno",
+        note="Added WHERE clause",
+        turn_number=1,
+        previous_table=prev_table,
+        focus_history=[3],
+    )
+
+    res = run_turn(graph, rev_turn)
+    assert res.type == "table"
+    assert res.table is not None
+    assert res.impacted_steps == [3, 4]
+    assert fake.calls[1][0] == "RevisionDelta"
+    # Merged table keeps unchanged rows 1, 2, 5 from prev_table and updates 3, 4
+    assert res.table.rows[0] == prev_table.rows[0]
+    assert res.table.rows[1] == prev_table.rows[1]
+    assert res.table.rows[2].status == "applied"
+    assert res.table.rows[3].status == "partly"
+    assert res.table.rows[4] == prev_table.rows[4]
+    assert res.table.focus_step == 4

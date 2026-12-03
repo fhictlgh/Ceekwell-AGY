@@ -227,3 +227,59 @@ def test_g9_autolinks_empty_links_and_compact_sql_comparisons():
         row_overrides={3: {"feedback": "Check `a<b AND c>d` in your filter."}}
     )
     assert "G9:LINKS" not in guard.check(compact_sql, _make_turn())
+
+
+def test_revision_delta_model_validation_and_g8_scoped_to_impacted_rows():
+    import pytest
+    from ceekwell.models import RevisionDelta
+
+    # Valid delta: 2 rows, sorted, includes focus_step=4
+    delta = RevisionDelta(
+        focus_step=4,
+        updated_rows=[
+            TableRow(step=3, status="applied", applied="Added WHERE.", feedback="Good row filter."),
+            TableRow(step=4, status="partly", applied="Missing column.", feedback="Which column belongs in GROUP BY?"),
+        ],
+    )
+    assert [r.step for r in delta.updated_rows] == [3, 4]
+
+    # Invalid: focus_step not in updated_rows
+    with pytest.raises(ValueError):
+        RevisionDelta(
+            focus_step=5,
+            updated_rows=[
+                TableRow(step=3, status="applied", applied="Added WHERE.", feedback="Good."),
+            ],
+        )
+
+    # Invalid: empty updated_rows
+    with pytest.raises(ValueError):
+        RevisionDelta(focus_step=None, updated_rows=[])
+
+    # Guard G8 on revision turn: unchanged rows from earlier turn with 2 '?' must NOT block
+    # a new guiding question in the newly emitted impacted_steps.
+    guard = _guard()
+    merged = _make_valid_table(
+        focus_step=4,
+        row_overrides={
+            1: {"status": "applied", "feedback": "Old question 1?"},
+            2: {"status": "applied", "feedback": "Old question 2?"},
+            3: {"status": "applied", "feedback": "Row filter looks good."},
+            4: {"status": "partly", "feedback": "New focus question?"},
+        },
+    )
+    rev_turn = TurnInput(
+        dataset="StudentResults",
+        question="Count results per student",
+        initial_sql="SELECT studentno FROM results",
+        previous_sql="SELECT studentno FROM results",
+        current_sql="SELECT studentno, COUNT(*) FROM results GROUP BY studentno",
+        turn_number=1,
+        previous_table=_make_valid_table(focus_step=3),
+        focus_history=[3],
+    )
+    assert "G8:QUESTIONS" not in guard.check(merged, rev_turn, impacted_steps=[3, 4])
+
+    # G12: empty impacted_steps or missing focus_step on revision turn fails G12:DELTA
+    assert "G12:DELTA" in guard.check(merged, rev_turn, impacted_steps=[3])
+    assert "G12:DELTA" in guard.check(merged, rev_turn, impacted_steps=[])

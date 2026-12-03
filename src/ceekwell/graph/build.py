@@ -41,7 +41,11 @@ def build_tutor_graph(
     def guard_node(state: TutorGraphState) -> dict[str, Any]:
         table = state.get("table")
         assert table is not None
-        violations = guard.check(table, state["turn_input"])
+        violations = guard.check(
+            table,
+            state["turn_input"],
+            impacted_steps=state.get("impacted_steps"),
+        )
         history = list(state.get("guard_violations", []))
         history.append(violations)
         return {"guard_violations": history}
@@ -61,7 +65,13 @@ def build_tutor_graph(
 
     def finalize_table_node(state: TutorGraphState) -> dict[str, Any]:
         debug = _build_debug(state)
-        response = TutorResponse(type="table", table=state["table"], debug=debug)
+        impacted = list(state.get("impacted_steps", [1, 2, 3, 4, 5]))
+        response = TutorResponse(
+            type="table",
+            table=state["table"],
+            impacted_steps=impacted,
+            debug=debug,
+        )
         logger.info(
             "turn_complete type=table intent=%s skills=%s guard_attempts=%s retries=%d llm_calls=%d latency_ms=%d",
             debug.route.intent if debug.route else "none",
