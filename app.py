@@ -30,14 +30,60 @@ logger = logging.getLogger("ceekwell.app")
 
 KEY_SESSION = "ceekwell_tutor_session"
 
-# Static CSS (no user content) for monospace SQL textareas.
-_STATIC_CSS = """
-<style>
-textarea {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace !important;
+_BUTTON_KEYS = (
+    "btn_submit_turn",
+    "btn_uppercase_keywords",
+    "btn_reset_initial",
+    "btn_revert_last",
+    "btn_new_question",
+    "btn_confirm_reset_yes",
+    "btn_confirm_reset_cancel",
+)
+
+
+def _render_widget_styles(*, submit_next_version: bool) -> None:
+    """Apply SQL editor typography and subtle styling to keyed buttons."""
+    button_selectors = ",\n".join(
+        f".st-key-{key} button:not(:disabled)" for key in _BUTTON_KEYS
+    )
+    submit_style = (
+        """
+.st-key-btn_submit_turn button:not(:disabled) {
+    background-color: #15803d !important;
+    color: #ffffff !important;
+    border-color: #15803d !important;
 }
+.st-key-btn_submit_turn button:not(:disabled):hover {
+    background-color: #166534 !important;
+    border-color: #166534 !important;
+}
+"""
+        if submit_next_version
+        else ""
+    )
+    styles = f"""
+<style>
+.st-key-ceekwell_initial_sql_input textarea,
+.st-key-ceekwell_next_sql_input textarea {{
+    font-family: Consolas, "Courier New", monospace !important;
+    font-size: calc(0.875em - 2pt) !important;
+}}
+{button_selectors} {{
+    background-color: #f1f5f9 !important;
+    color: #1f2937 !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12) !important;
+}}
+{button_selectors}:hover {{
+    background-color: #e2e8f0 !important;
+}}
+{submit_style}
 </style>
 """
+    if hasattr(st, "html"):
+        st.html(styles)
+    else:
+        st.markdown(styles, unsafe_allow_html=True)
 
 
 @st.cache_resource
@@ -79,7 +125,6 @@ def _reset_current_session() -> None:
 
 def main() -> None:
     st.set_page_config(page_title=strings.APP_TITLE, layout="wide")
-    st.markdown(_STATIC_CSS, unsafe_allow_html=True)
 
     settings = get_settings()
     try:
@@ -93,6 +138,7 @@ def main() -> None:
         return
 
     session = _get_session()
+    _render_widget_styles(submit_next_version=session.phase != "SETUP")
     selected_dataset = render_sidebar(session, content, _reset_current_session)
 
     debug_enabled = is_debug_enabled(st.query_params, settings.debug_token)
