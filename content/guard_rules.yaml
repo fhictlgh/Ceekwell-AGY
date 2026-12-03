@@ -1,0 +1,18 @@
+# Deterministic guard rules for out-of-scope Semester 2 SQL (regex, case-insensitive)
+out_of_scope_patterns:
+  - 'OVER\s*\('
+  - 'PARTITION\s+BY'
+  - '\bROW_NUMBER\b'
+  - '\bDENSE_RANK\b'
+  - '\bRANK\s*\('
+  - '\bNTILE\b'
+  - '\bLAG\s*\('
+  - '\bLEAD\s*\('
+  - '\bPIVOT\b'
+  - '\bUNPIVOT\b'
+  - 'CROSS\s+APPLY'
+  - 'OUTER\s+APPLY'
+  - '\bLATERAL\b'
+  - 'RIGHT\s+(OUTER\s+)?JOIN'
+  - 'FULL\s+(OUTER\s+)?JOIN'
+  - '\bMERGE\b'
