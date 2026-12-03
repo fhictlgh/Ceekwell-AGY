@@ -15,6 +15,7 @@ KEY_QUESTION = "ceekwell_question_input"
 KEY_INITIAL_SQL = "ceekwell_initial_sql_input"
 KEY_NEXT_SQL = "ceekwell_next_sql_input"
 KEY_NOTE = "ceekwell_note_input"
+KEY_CLEAR_NOTE_FLAG = "_ceekwell_clear_note"
 
 
 def uppercase_sql_keywords(sql: str) -> str:
@@ -136,7 +137,9 @@ def render_inputs(
                 use_container_width=True,
             )
 
-    if KEY_NOTE not in st.session_state:
+    if st.session_state.pop(KEY_CLEAR_NOTE_FLAG, False):
+        st.session_state[KEY_NOTE] = ""
+    elif KEY_NOTE not in st.session_state:
         st.session_state[KEY_NOTE] = ""
     note = st.text_area(
         label=strings.NOTE_LABEL,
