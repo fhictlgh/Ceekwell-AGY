@@ -1,0 +1,143 @@
+"""Deterministic guard rules (G1–G11) for generated StrategyTable output."""
+
+from __future__ import annotations
+
+import re
+from typing import Protocol
+
+from ceekwell.content_loader import GuardRules
+from ceekwell.models import StrategyTable, TurnInput
+
+_FENCE_RE = re.compile(r"```")
+_SELECT_WORD_RE = re.compile(r"\bSELECT\b", re.IGNORECASE)
+_FROM_WORD_RE = re.compile(r"\bFROM\b", re.IGNORECASE)
+_INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
+_MD_IMAGE_OR_LINK_RE = re.compile(r"!?\[[^\]]*\]\([^)]+\)")
+_RAW_HTML_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]*(?:\s+[^<>]*)?/?>")
+_BANNER_RE = re.compile(r"Skill\s+ceekwell-[A-Za-z0-9-]+\s+Invoked", re.IGNORECASE)
+_SQL_TOKEN_RE = re.compile(r"'[^']*'|\"[^\"]*\"|[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|[<>!=]=?|[(),.*+-/]")
+
+VIOLATION_DESCRIPTIONS: dict[str, str] = {
+    "G1:SCHEMA": "Table must have 5 rows in order [1..5]; applied <= 300 chars; non-focus feedback <= 400 chars; focus feedback <= 800 chars.",
+    "G2:NA_REASON": "Every row with status 'not_applicable' must explain why in at least 10 characters of feedback.",
+    "G3:FENCE": "No fenced code blocks (triple backticks) are allowed in any cell.",
+    "G4:FULL_QUERY": "No cell may contain both whole words SELECT and FROM (even in prose).",
+    "G5:FRAGMENT_LEN": "Every inline code fragment in single backticks must be at most 80 characters.",
+    "G6:COPIED_SQL": "Do not copy 12 or more consecutive SQL tokens from the student's SQL.",
+    "G7:OUT_OF_SCOPE": "No inline code fragment may contain out-of-scope SQL syntax beyond Semester 2.",
+    "G8:QUESTIONS": "Ask at most two questions ('?' characters) across all feedback cells combined.",
+    "G9:LINKS": "No Markdown links, images, or raw HTML tags are allowed in any cell.",
+    "G10:BANNER": "Do not include 'Skill ceekwell-... Invoked' banners in any cell.",
+    "G11:FOCUS": "focus_step must be null or point to a row whose status is not 'applied'.",
+}
+
+
+class GuardCheck(Protocol):
+    def check(self, table: StrategyTable, turn_input: TurnInput) -> list[str]:
+        ...
+
+
+def _tokenize_sql(text: str) -> list[str]:
+    return [tok.lower() for tok in _SQL_TOKEN_RE.findall(text)]
+
+
+def _has_copied_run(cell_tokens: list[str], student_tokens: list[str], min_run: int = 12) -> bool:
+    if len(cell_tokens) < min_run or len(student_tokens) < min_run:
+        return False
+    student_ngrams = {
+        tuple(student_tokens[i : i + min_run])
+        for i in range(len(student_tokens) - min_run + 1)
+    }
+    for i in range(len(cell_tokens) - min_run + 1):
+        if tuple(cell_tokens[i : i + min_run]) in student_ngrams:
+            return True
+    return False
+
+
+def _extract_inline_code_spans(text: str) -> list[str]:
+    # Ignore triple-backtick fences (handled separately by G3) and safely extract matched single-backtick spans.
+    without_fences = text.replace("```", "")
+    return _INLINE_CODE_RE.findall(without_fences)
+
+
+class DeterministicGuard:
+    """Pure deterministic validator implementing Spec Section 10.2 rules G1–G11."""
+
+    def __init__(self, rules: GuardRules) -> None:
+        self._rules = rules
+
+    def check(self, table: StrategyTable, turn_input: TurnInput) -> list[str]:
+        violations: list[str] = []
+
+        def add(code: str) -> None:
+            if code not in violations:
+                violations.append(code)
+
+        # G1: SCHEMA (row order, non-empty, length limits including 400-char limit on non-focus feedback)
+        if [r.step for r in table.rows] != [1, 2, 3, 4, 5]:
+            add("G1:SCHEMA")
+        for row in table.rows:
+            if not row.applied.strip() or len(row.applied) > 300:
+                add("G1:SCHEMA")
+            max_fb = 800 if table.focus_step == row.step else 400
+            if not row.feedback.strip() or len(row.feedback) > max_fb:
+                add("G1:SCHEMA")
+
+        # G2: NA_REASON
+        for row in table.rows:
+            if row.status == "not_applicable" and len(row.feedback.strip()) < 10:
+                add("G2:NA_REASON")
+
+        student_tokens = _tokenize_sql(turn_input.current_sql)
+
+        for row in table.rows:
+            for cell in (row.applied, row.feedback):
+                # G3: FENCE
+                if _FENCE_RE.search(cell):
+                    add("G3:FENCE")
+
+                # G4: FULL_QUERY
+                if _SELECT_WORD_RE.search(cell) and _FROM_WORD_RE.search(cell):
+                    add("G4:FULL_QUERY")
+
+                # G5: FRAGMENT_LEN & G7: OUT_OF_SCOPE (inline code spans only)
+                for span in _extract_inline_code_spans(cell):
+                    if len(span) > 80:
+                        add("G5:FRAGMENT_LEN")
+                    if any(pat.search(span) for pat in self._rules.out_of_scope_patterns):
+                        add("G7:OUT_OF_SCOPE")
+
+                # G6: COPIED_SQL
+                if _has_copied_run(_tokenize_sql(cell), student_tokens, min_run=12):
+                    add("G6:COPIED_SQL")
+
+                # G9: LINKS
+                if _MD_IMAGE_OR_LINK_RE.search(cell) or _RAW_HTML_RE.search(cell):
+                    add("G9:LINKS")
+
+                # G10: BANNER
+                if _BANNER_RE.search(cell):
+                    add("G10:BANNER")
+
+        # G8: QUESTIONS
+        total_questions = sum(row.feedback.count("?") for row in table.rows)
+        if total_questions > 2:
+            add("G8:QUESTIONS")
+
+        # G11: FOCUS
+        if table.focus_step is not None:
+            row_by_step = {r.step: r for r in table.rows}
+            focus_row = row_by_step.get(table.focus_step)
+            if focus_row is None or focus_row.status == "applied":
+                add("G11:FOCUS")
+
+        return violations
+
+
+def format_guard_report(violations: list[str]) -> str:
+    """Build concise retry instructions listing the exact guard violations to fix."""
+    lines = ["Your previous table violated these rules. Fix ONLY these violations and regenerate the full 5-row table:"]
+    for code in violations:
+        desc = VIOLATION_DESCRIPTIONS.get(code, "Fix this rule violation.")
+        lines.append(f"- {code}: {desc}")
+    return "\n".join(lines)
